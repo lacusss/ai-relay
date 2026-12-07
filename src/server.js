@@ -21,7 +21,7 @@ function send(msg) { process.stdout.write(JSON.stringify(msg) + '\n'); }
 function reply(id, result) { send({ jsonrpc: '2.0', id, result }); }
 function fail(id, code, message) { send({ jsonrpc: '2.0', id, error: { code, message } }); }
 
-let caller = null;          // which AI is talking to us (claude / codex / gemini)
+let sessionCaller = null;   // which AI is talking to us (claude / codex / gemini)
 let clientName = '';        // what it called itself in initialize
 let nestedCache = null;     // are we running inside a job the relay started?
 const aborts = new Map();   // request id -> AbortController
@@ -97,7 +97,7 @@ function callerFromParents() {
 // ------------------------------------------------------------ tool definition
 
 function availableAgents(cfg) {
-  return Object.keys(AGENTS).filter(id => id !== caller && cfg.agents[id] && cfg.agents[id].enabled !== false && locate(id, cfg));
+  return Object.keys(AGENTS).filter(id => id !== sessionCaller && cfg.agents[id] && cfg.agents[id].enabled !== false && locate(id, cfg));
 }
 
 function toolList() {
@@ -131,8 +131,10 @@ function toolList() {
 
 function text(t, isError) { return { content: [{ type: 'text', text: t }], isError: !!isError }; }
 
-function wrapTask(task, mode) {
-  const from = caller ? AGENTS[caller].label : 'another AI';
+function callerLabel(c) { return AGENTS[c] ? AGENTS[c].label : c === 'app' ? 'the AI Relay app (the user)' : 'another AI'; }
+
+function wrapTask(task, mode, caller) {
+  const from = callerLabel(caller);
   const modeLine = mode === 'read'
     ? 'Read-only: look and answer; do not change any files.'
     : 'You may edit files and run commands in this folder.';
@@ -142,7 +144,8 @@ function wrapTask(task, mode) {
     'so the caller can check it without searching again.]\n\n' + task;
 }
 
-async function delegate(args, { progress, signal }) {
+async function delegate(args, { progress = () => {}, signal, caller: asCaller } = {}) {
+  const caller = asCaller !== undefined ? asCaller : sessionCaller;
   const cfg = store.loadConfig();
   if (isNested()) return text('AI Relay: helpers cannot hand work on. Do this task yourself.', true);
   const id = args.agent;
@@ -189,7 +192,7 @@ async function delegate(args, { progress, signal }) {
   try {
     const env = { ...process.env, AI_RELAY_DEPTH: String(Number(process.env.AI_RELAY_DEPTH || 0) + 1) };
     const extraArgs = (cfg.agents[id] && cfg.agents[id].extraArgs) || [];
-    const prompt = wrapTask(task, mode);
+    const prompt = wrapTask(task, mode, caller);
     if (id === 'gemini' && prompt.length > 24000) {
       store.ensureDir(store.P.outputs);
       promptFile = path.join(store.P.outputs, jobId + '-task.md');
@@ -244,7 +247,7 @@ async function delegate(args, { progress, signal }) {
 
   store.appendLog({ event: 'end', time: new Date().toISOString(), job: jobId, caller, agent: id, status, secs, usage: parsed.usage, resumed });
   // Read-only tasks leave no trace in the project folder.
-  if (cfg.writeHandoff && mode === 'write') writeHandoff(cwd, { id, mode, task, status, secs, body });
+  if (cfg.writeHandoff && mode === 'write') writeHandoff(cwd, { id, mode, task, status, secs, body, caller });
 
   const u = parsed.usage;
   const usageLine = u ? ` · tokens in ${u.input}${u.cached ? ` (${u.cached} cached)` : ''}, out ${u.output}` : '';
@@ -262,13 +265,13 @@ function lastLines(s, n = 6) {
   return String(s || '').trim().split(/\r?\n/).filter(Boolean).slice(-n).join('\n').slice(-1500);
 }
 
-function writeHandoff(cwd, { id, mode, task, status, secs, body }) {
+function writeHandoff(cwd, { id, mode, task, status, secs, body, caller }) {
   const file = path.join(cwd, 'handoff.md');
   if (!fs.existsSync(file)) return;
   const d = new Date();
   const pad = n => String(n).padStart(2, '0');
   const stamp = `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())} ${pad(d.getHours())}:${pad(d.getMinutes())}`;
-  const from = caller ? AGENTS[caller].label : '?';
+  const from = AGENTS[caller] ? AGENTS[caller].label : caller === 'app' ? 'AI Relay' : '?';
   const one = s => s.replace(/\s+/g, ' ').trim();
   const cut = (s, n) => (s.length > n ? s.slice(0, n) + '…' : s);
   const entry = zh
@@ -283,7 +286,7 @@ async function handle(msg) {
   const { id, method, params } = msg;
   if (method === 'initialize') {
     clientName = (params && params.clientInfo && params.clientInfo.name) || '';
-    caller = callerFrom(clientName) || callerFromParents();
+    sessionCaller = callerFrom(clientName) || callerFromParents();
     const asked = params && params.protocolVersion;
     return reply(id, {
       protocolVersion: SUPPORTED.includes(asked) ? asked : SUPPORTED[0],
@@ -340,4 +343,4 @@ function serve() {
   });
 }
 
-module.exports = { serve };
+module.exports = { serve, delegate };

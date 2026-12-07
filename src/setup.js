@@ -65,19 +65,33 @@ function relayCommand() {
     if (fs.existsSync(target)) target = path.join(store.P.bin, `ai-relay-${Date.now()}${ext}`);
     fs.copyFileSync(process.execPath, target);
     if (!isWin) fs.chmodSync(target, 0o755);
-    return [target, 'serve'];
+    return withEnv([target, 'serve'], {});
   }
-  // Running from source (node / npx): copy bin, src and package.json.
+  // Running from source (node / npx) or inside the desktop app: copy the
+  // scripts out (the app keeps them in an archive other programs can't read).
+  const app = copyScripts();
+  if (process.versions.electron) {
+    // The desktop app's own program doubles as Node.js for the relay.
+    return withEnv([process.execPath, path.join(app, 'bin', 'ai-relay.js'), 'serve'], { ELECTRON_RUN_AS_NODE: '1' });
+  }
+  return withEnv([process.execPath, path.join(app, 'bin', 'ai-relay.js'), 'serve'], {});
+}
+
+function withEnv(cmd, env) { cmd.env = env; return cmd; }
+
+function copyScripts() {
   const app = path.join(store.P.home, 'app');
   const src = path.resolve(__dirname, '..');
-  if (src.toLowerCase() !== path.resolve(app).toLowerCase()) {
-    for (const dir of ['bin', 'src']) {
-      store.ensureDir(path.join(app, dir));
-      for (const f of fs.readdirSync(path.join(src, dir))) if (f.endsWith('.js')) fs.copyFileSync(path.join(src, dir, f), path.join(app, dir, f));
+  if (src.toLowerCase() === path.resolve(app).toLowerCase()) return app;
+  for (const dir of ['bin', 'src']) {
+    store.ensureDir(path.join(app, dir));
+    for (const f of fs.readdirSync(path.join(src, dir))) {
+      if (f.endsWith('.js')) fs.writeFileSync(path.join(app, dir, f), fs.readFileSync(path.join(src, dir, f)));
     }
-    fs.copyFileSync(path.join(src, 'package.json'), path.join(app, 'package.json'));
   }
-  return [process.execPath, path.join(app, 'bin', 'ai-relay.js'), 'serve'];
+  const pkg = JSON.parse(fs.readFileSync(path.join(src, 'package.json'), 'utf8'));
+  fs.writeFileSync(path.join(app, 'package.json'), JSON.stringify({ name: pkg.name, version: pkg.version }));
+  return app;
 }
 
 // After every AI points at the new copy, remove older copies nobody uses.
@@ -93,20 +107,40 @@ function cleanOldCopies(keep) {
 // ------------------------------------------------------------------ plugging in
 
 async function register(id, exe, cmd) {
+  const envPairs = Object.entries(cmd.env || {}).map(([k, v]) => k + '=' + v);
   if (id === 'claude') {
     await run(exe, ['mcp', 'remove', 'ai-relay', '-s', 'user']);
-    return run(exe, ['mcp', 'add', '-s', 'user', 'ai-relay', '--', ...cmd]);
+    return run(exe, ['mcp', 'add', '-s', 'user', 'ai-relay', ...envPairs.flatMap(e => ['-e', e]), '--', ...cmd]);
   }
   if (id === 'codex') {
     await run(exe, ['mcp', 'remove', 'ai-relay']);
-    const r = await run(exe, ['mcp', 'add', 'ai-relay', '--', ...cmd]);
+    const r = await run(exe, ['mcp', 'add', 'ai-relay', ...envPairs.flatMap(e => ['--env', e]), '--', ...cmd]);
     if (r.code === 0) codexTimeout();
     return r;
   }
   if (id === 'gemini') {
     await run(exe, ['mcp', 'remove', 'ai-relay']);
-    return run(exe, ['mcp', 'add', 'ai-relay', ...cmd]);
+    return run(exe, ['mcp', 'add', ...envPairs.flatMap(e => ['--env', e]), 'ai-relay', '--', ...cmd]);
   }
+}
+
+// Is the relay plugged into this AI program? Read its own settings file.
+async function isRegistered(id, exe) {
+  try {
+    if (id === 'claude') {
+      const j = JSON.parse(fs.readFileSync(path.join(os.homedir(), '.claude.json'), 'utf8'));
+      return !!(j.mcpServers && j.mcpServers['ai-relay']);
+    }
+    if (id === 'codex') {
+      const file = path.join(process.env.CODEX_HOME || path.join(os.homedir(), '.codex'), 'config.toml');
+      return /^\[mcp_servers\.(?:ai-relay|"ai-relay")\]\s*$/m.test(fs.readFileSync(file, 'utf8'));
+    }
+    if (id === 'gemini') {
+      const r = await run(exe, ['mcp', 'list'], { timeoutMs: 20000 });
+      return /^ai-relay\s/m.test(r.out);
+    }
+  } catch {}
+  return false;
 }
 
 async function unregister(id, exe) {
@@ -285,4 +319,4 @@ function localTime(iso) {
   return `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())} ${p(d.getHours())}:${p(d.getMinutes())}`;
 }
 
-module.exports = { setup, uninstall, status };
+module.exports = { setup, uninstall, status, relayCommand, register, unregister, isRegistered, signedIn, createWorkspace, cleanOldCopies, run };

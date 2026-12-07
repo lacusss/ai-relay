@@ -1,0 +1,42 @@
+<!doctype html>
+<html lang="zh">
+<head>
+  <meta charset="utf-8">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; style-src 'self'; img-src 'self' data:; script-src 'self'">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>AI Relay</title>
+  <link rel="stylesheet" href="style.css">
+</head>
+<body>
+  <div class="shell">
+    <aside class="side">
+      <div class="brand">
+        <img class="logo-img" src="icon.png" alt="">
+        <div>
+          <div class="brand-name">AI Relay</div>
+          <div class="brand-sub" data-t="tagline"></div>
+        </div>
+      </div>
+      <nav>
+        <button class="nav" data-page="overview"><i class="ic ic-home"></i><span data-t="navOverview"></span></button>
+        <button class="nav" data-page="history"><i class="ic ic-list"></i><span data-t="navHistory"></span></button>
+        <button class="nav" data-page="try"><i class="ic ic-send"></i><span data-t="navTry"></span></button>
+        <button class="nav" data-page="settings"><i class="ic ic-gear"></i><span data-t="navSettings"></span></button>
+      </nav>
+      <div class="side-foot">
+        <div class="meter"><div class="meter-bar" id="hourBar"></div></div>
+        <div class="muted small" id="hourText"></div>
+        <div class="muted small" id="versionText"></div>
+      </div>
+    </aside>
+    <main id="main"></main>
+  </div>
+
+  <div class="overlay hidden" id="wizard"></div>
+  <div class="drawer hidden" id="drawer"></div>
+  <div class="toast hidden" id="toast"></div>
+
+  <script src="i18n.js"></script>
+  <script src="app.js"></script>
+</body>
+</html>

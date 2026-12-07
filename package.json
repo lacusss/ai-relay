@@ -1,13 +1,66 @@
 {
   "name": "ai-relay",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "description": "Let the AI coding tools on your PC (Claude Code, Codex, Antigravity CLI) hand work to each other, using your own subscriptions.",
-  "bin": { "ai-relay": "bin/ai-relay.js" },
-  "files": ["bin", "src", "README.md", "LICENSE"],
+  "bin": {
+    "ai-relay": "bin/ai-relay.js"
+  },
+  "files": [
+    "bin",
+    "src",
+    "README.md",
+    "LICENSE"
+  ],
   "scripts": {
     "test": "node test/run.js",
-    "build:exe": "node scripts/build-exe.js"
+    "build:exe": "node scripts/build-exe.js",
+    "start": "electron .",
+    "dist": "electron-builder --win"
   },
-  "engines": { "node": ">=20" },
-  "license": "MIT"
+  "engines": {
+    "node": ">=20"
+  },
+  "license": "MIT",
+  "devDependencies": {
+    "electron": "45.6.1",
+    "electron-builder": "26.18.0"
+  },
+  "main": "app/main.js",
+  "productName": "AI Relay",
+  "author": "lacusss",
+  "build": {
+    "appId": "io.github.lacusss.airelay",
+    "productName": "AI Relay",
+    "copyright": "Copyright © 2026 lacusss",
+    "directories": {
+      "output": "release"
+    },
+    "files": [
+      "app/**",
+      "src/**",
+      "bin/**",
+      "build/icon.png",
+      "package.json",
+      "!**/*.map"
+    ],
+    "win": {
+      "target": [
+        {
+          "target": "nsis",
+          "arch": [
+            "x64"
+          ]
+        }
+      ],
+      "icon": "build/icon.ico",
+      "artifactName": "AI-Relay-Setup-${version}.exe"
+    },
+    "nsis": {
+      "oneClick": false,
+      "perMachine": false,
+      "allowToChangeInstallationDirectory": true,
+      "createDesktopShortcut": true,
+      "shortcutName": "AI Relay"
+    }
+  }
 }
