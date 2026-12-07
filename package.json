@@ -1,6 +1,6 @@
 {
   "name": "ai-relay",
-  "version": "0.3.0",
+  "version": "0.3.1",
   "description": "Let the AI coding tools on your PC (Claude Code, Codex, Antigravity CLI) hand work to each other, using your own subscriptions.",
   "bin": {
     "ai-relay": "bin/ai-relay.js"

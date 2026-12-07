@@ -251,3 +251,16 @@ Object.assign(window.I18N.en, {
   seLook: 'Language and look', seLang: 'Language', seTheme: 'Theme',
   btnRewizard: 'Run automatic setup again',
 });
+
+Object.assign(window.I18N.zh, {
+  tStartedApp: '已在 {name} 桌面版打开新对话，你写的话已经填好，按回车发送。第一次会问是否信任这个文件夹，选允许。',
+  seOpenIn: '新对话在哪打开',
+  openApp: '桌面版（有就用）',
+  openTerminal: '终端窗口',
+});
+Object.assign(window.I18N.en, {
+  tStartedApp: 'Opened a new conversation in the {name} desktop app. Your text is filled in; press Enter to send. The first time, it asks whether to trust the folder: allow it.',
+  seOpenIn: 'Open new conversations in',
+  openApp: 'Desktop app (if installed)',
+  openTerminal: 'Terminal window',
+});

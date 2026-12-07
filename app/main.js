@@ -136,6 +136,17 @@ function startApp() {
     child.unref();
   }
 
+  // Links the desktop apps register for "new conversation in this folder, with this text".
+  // Claude: documented at support.claude.com ("Open Claude Desktop with a link"); the text is
+  // filled in, not sent, and Claude asks once whether to trust the folder.
+  // Codex: the app's own codex://threads/new link (path + prompt).
+  const DESKTOP = {
+    claude: { scheme: 'claude', url: (dir, q) => 'claude://code/new?' + new URLSearchParams({ folder: dir, ...(q ? { q } : {}) }) },
+    codex: { scheme: 'codex', url: (dir, q) => 'codex://threads/new?' + new URLSearchParams({ path: dir, ...(q ? { prompt: q } : {}) }) },
+  };
+  const hasDesktopApp = id => !!(DESKTOP[id] && app.getApplicationNameForProtocol(DESKTOP[id].scheme + '://'));
+  const desktopLink = (id, dir, q) => (hasDesktopApp(id) ? DESKTOP[id].url(dir, q) : null);
+
   const INTERACTIVE = {
     claude: p => (p ? [p] : []),
     codex: p => (p ? [p] : []),
@@ -171,7 +182,7 @@ function startApp() {
       // Light refresh (the 4-second timer): skip asking each AI program again.
       if (light && lastState) {
         return { ...lastState, config: cfg, workspace: st.workspace || '', onboarded: !!st.onboarded,
-          prefs: { lang: st.lang || 'auto', theme: st.theme || 'system', dispatcher: st.dispatcher || '' },
+          prefs: { lang: st.lang || 'auto', theme: st.theme || 'system', dispatcher: st.dispatcher || '', openIn: st.openIn === 'terminal' ? 'terminal' : 'app' },
           running: store.liveJobs(), lastHour: store.callsInLastHour() };
       }
       const agents = [];
@@ -180,7 +191,7 @@ function startApp() {
         agents.push({
           id, label: AGENTS[id].label, vendor: AGENTS[id].vendor, strengths: AGENTS[id].strengths,
           install: AGENTS[id].install, plan: AGENT_INFO[id].plan, site: AGENT_INFO[id].site,
-          path: exe || '', installed: !!exe,
+          path: exe || '', installed: !!exe, desktop: hasDesktopApp(id),
           connected: exe ? await setup.isRegistered(id, exe) : false,
           enabled: cfg.agents[id] ? cfg.agents[id].enabled !== false : true,
           signedIn: st.agents[id] ? st.agents[id].signedIn : null,
@@ -193,7 +204,7 @@ function startApp() {
         agents, config: cfg, workspace: st.workspace || '', onboarded: !!st.onboarded,
         defaultWorkspace: path.join(os.homedir(), 'AI-Workspace'),
         running: store.liveJobs(), lastHour: store.callsInLastHour(), home: store.P.home,
-        prefs: { lang: st.lang || 'auto', theme: st.theme || 'system', dispatcher: st.dispatcher || '' },
+        prefs: { lang: st.lang || 'auto', theme: st.theme || 'system', dispatcher: st.dispatcher || '', openIn: st.openIn === 'terminal' ? 'terminal' : 'app' },
       };
     },
     async connect(id) {
@@ -272,6 +283,7 @@ function startApp() {
         if (['auto', 'zh', 'en'].includes(p.lang)) s.lang = p.lang;
         if (['system', 'light', 'dark'].includes(p.theme)) { s.theme = p.theme; nativeTheme.themeSource = p.theme; }
         if (p.dispatcher && AGENTS[p.dispatcher]) s.dispatcher = p.dispatcher;
+        if (['app', 'terminal'].includes(p.openIn)) s.openIn = p.openIn;
       });
       return true;
     },
@@ -304,16 +316,21 @@ function startApp() {
       return true;
     },
     // Open the chosen AI in the shared folder with a fresh conversation.
-    startChat({ agent, prompt }) {
-      const cfg = store.loadConfig();
-      const exe = locate(agent, cfg);
-      if (!exe) throw new Error(AGENTS[agent] ? AGENTS[agent].label + ' is not installed' : 'unknown AI');
+    // Prefers the AI's own desktop app (Claude, Codex) through its official link;
+    // otherwise, or when the user chose "terminal", opens the command-line program.
+    async startChat({ agent, prompt }) {
+      if (!AGENTS[agent]) throw new Error('unknown AI');
       const st = readState();
       const dir = st.workspace || path.join(os.homedir(), 'AI-Workspace');
       store.ensureDir(dir);
       writeState(s => { s.dispatcher = agent; });
-      openInteractive('AI Relay · ' + AGENTS[agent].label, exe, INTERACTIVE[agent]((prompt || '').trim()), dir);
-      return { dir };
+      const text = (prompt || '').trim();
+      const link = st.openIn !== 'terminal' && desktopLink(agent, dir, text);
+      if (link) { await shell.openExternal(link); return { dir, via: 'app' }; }
+      const exe = locate(agent, store.loadConfig());
+      if (!exe) throw new Error(AGENTS[agent].label + ' is not installed');
+      openInteractive('AI Relay · ' + AGENTS[agent].label, exe, INTERACTIVE[agent](text), dir);
+      return { dir, via: 'terminal' };
     },
     templates() { return templates.files(/^zh/i.test(app.getLocale())); },
   };

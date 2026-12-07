@@ -165,7 +165,7 @@ async function agentAction(act, id) {
 
 let historyCache = [];
 async function homeHtml() {
-  const leaders = S.agents.filter(a => a.installed && a.enabled && a.signedIn !== false);
+  const leaders = S.agents.filter(a => (a.installed || a.desktop) && a.enabled && a.signedIn !== false);
   if (!leaders.some(a => a.id === leader)) leader = (leaders.find(a => a.id === S.prefs.dispatcher) || leaders[0] || {}).id || '';
   historyCache = await call('history');
   const recent = historyCache.slice(0, 5);
@@ -219,8 +219,8 @@ function bindHome() {
   $('#leaderSeg').onclick = e => { const id = e.target.dataset.leader; if (id) { leader = id; homePrompt = ta.value; render(); } };
   $('#startBtn').onclick = async () => {
     homePrompt = ta.value;
-    await call('startChat', { agent: leader, prompt: homePrompt });
-    toast(fmt(L.tStarted, { name: who(leader) }), 7000);
+    const r = await call('startChat', { agent: leader, prompt: homePrompt });
+    toast(fmt(r.via === 'app' ? L.tStartedApp : L.tStarted, { name: who(leader) }), 9000);
     homePrompt = '';
     await refresh(true); render();
   };
@@ -312,6 +312,7 @@ function settingsHtml() {
         <h2>${L.seLook}</h2>
         <div class="row u11">
           <div class="row"><span>${L.seLang}</span><div class="seg">${opt({ attr: 'lang-set', val: S.prefs.lang }, [['auto', L.langAuto], ['zh', '中文'], ['en', 'English']])}</div></div>
+          <div class="row"><span>${L.seOpenIn}</span><div class="seg">${opt({ attr: 'open-in', val: S.prefs.openIn }, [['app', L.openApp], ['terminal', L.openTerminal]])}</div></div>
           <div class="row"><span>${L.seTheme}</span><div class="seg">${opt({ attr: 'theme-set', val: S.prefs.theme }, [['system', L.themeSystem], ['light', L.themeLight], ['dark', L.themeDark]])}</div></div>
         </div>
       </div>
@@ -453,6 +454,7 @@ document.addEventListener('click', async e => {
   if (t.dataset.goto) { page = t.dataset.goto; render(); return; }
   if (t.dataset.themeSet) return setPrefs({ theme: t.dataset.themeSet });
   if (t.dataset.langSet) return setPrefs({ lang: t.dataset.langSet });
+  if (t.dataset.openIn) return setPrefs({ openIn: t.dataset.openIn });
   if (t.dataset.act) return agentAction(t.dataset.act, t.dataset.id);
   if (t.dataset.open) return call('openPath', t.dataset.open);
   if (t.dataset.stop) { await call('stop', t.dataset.stop); toast(L.tStopped); await refresh(); return render(); }
