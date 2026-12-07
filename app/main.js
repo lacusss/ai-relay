@@ -19,15 +19,17 @@ if (process.argv.includes('serve')) {
 
 function startApp() {
   const store = require('../src/store');
-  const { AGENTS, locate, killTree, isWin } = require('../src/agents');
+  const { AGENTS, locate, killTree, isWin, onPath } = require('../src/agents');
   const setup = require('../src/setup');
   const server = require('../src/server');
   const templates = require('../src/templates');
 
-  if (!app.requestSingleInstanceLock()) { app.quit(); return; }
+  // Screenshot tests run beside the user's own copy, with their own browser data.
+  if (process.env.AI_RELAY_SCREENSHOTS) app.setPath('userData', path.join(store.P.home, 'test-userdata'));
+  else if (!app.requestSingleInstanceLock()) { app.quit(); return; }
 
   const STATE = path.join(store.P.home, 'app-state.json');
-  const readState = () => store.readJson(STATE, { agents: {}, workspace: '', onboarded: false });
+  const readState = () => ({ agents: {}, workspace: '', onboarded: false, ...store.readJson(STATE, {}) });
   const writeState = fn => { const s = readState(); fn(s); store.writeJson(STATE, s); return s; };
 
   let win;
@@ -50,31 +52,46 @@ function startApp() {
   // Test helper: save a picture of every page, then quit.
   async function screenshots(dir) {
     fs.mkdirSync(dir, { recursive: true });
+    win.webContents.on('console-message', e => console.log('[page]', e.message));
+    try { await walk(); } catch (e) { console.error('screenshots:', e); }
+    app.quit();
+  }
+  async function walk() {
+    const dir = process.env.AI_RELAY_SCREENSHOTS;
     const wait = ms => new Promise(r => setTimeout(r, ms));
     const js = code => win.webContents.executeJavaScript(code);
-    const shot = async name => { await wait(2200); fs.writeFileSync(path.join(dir, name + '.png'), (await win.webContents.capturePage()).toPNG()); };
-    await wait(1500);
-    for (let step = 1; step <= 4; step++) {
-      if (await js("!document.getElementById('wizard').classList.contains('hidden')")) {
-        await shot('wizard-' + step);
-        if (step < 4) await js(`(document.querySelector('[data-wz=usews]') || document.querySelector('[data-wz=next]')).click()`);
+    const shot = async (name, ms = 1200) => { await wait(ms); fs.writeFileSync(path.join(dir, name + '.png'), (await win.webContents.capturePage()).toPNG()); };
+    // Wait for the first screen: the setup checklist or a page.
+    for (let i = 0; i < 120 && !(await js("!!document.querySelector('.setup-list, #main > *')")); i++) await wait(250);
+    if (await js("!!document.querySelector('.setup-list')")) {
+      await shot('setup-running', 200);
+      for (let i = 0; i < 160 && !(await js("!!document.getElementById('setupClose')")); i++) await wait(250);
+      await shot('setup-done', 400);
+      await js("document.getElementById('setupClose').click()");
+    }
+    for (const theme of ['light', 'dark']) {
+      await js(`document.querySelector('[data-theme-set=${theme}]').click()`);
+      await wait(500);
+      for (const p of ['home', 'overview', 'history', 'settings']) {
+        await js(`document.querySelector('.nav[data-page=${p}]').click()`);
+        await shot(p + '-' + theme);
       }
     }
-    await js("document.querySelector('[data-wz=done]') && document.querySelector('[data-wz=done]').click()");
-    for (const p of ['overview', 'history', 'try', 'settings']) {
-      await js(`document.querySelector('.nav[data-page=${p}]').click()`);
-      await shot(p);
+    await js("const s = document.querySelector('#langSel'); s.value = 'en'; s.dispatchEvent(new Event('change', { bubbles: true }))");
+    await wait(500);
+    await js("document.querySelector('.nav[data-page=home]').click()");
+    await shot('home-en');
+    if (process.env.AI_RELAY_TEST_CHAT) {
+      await js(`relay.startChat({ agent: 'codex', prompt: ${JSON.stringify(process.env.AI_RELAY_TEST_CHAT)} })`);
+      await wait(6000);
     }
-    await js("document.querySelector('.nav[data-page=history]').click()");
-    await wait(600);
-    if (await js("!!document.querySelector('tr[data-row]')")) { await js("document.querySelector('tr[data-row]').click()"); await shot('history-detail'); }
-    app.quit();
   }
 
   app.on('second-instance', () => { if (win) { if (win.isMinimized()) win.restore(); win.focus(); } });
   app.whenReady().then(async () => {
     // Keep the relay copy AI programs start up to date with this app's version.
     try { if (readState().onboarded) setup.relayCommand(); } catch {}
+    nativeTheme.themeSource = ['light', 'dark'].includes(readState().theme) ? readState().theme : 'system';
     createWindow();
   });
   app.on('window-all-closed', () => app.quit());
@@ -101,6 +118,29 @@ function startApp() {
     }
   }
   const psQuote = s => "'" + String(s).replace(/'/g, "''") + "'";
+
+  // Open an AI program for the user to talk to, in a terminal in `cwd`.
+  // The script goes in base64 so quotes and Chinese text survive unchanged.
+  function openInteractive(title, exe, args, cwd) {
+    // Windows PowerShell 5 drops double quotes inside arguments to programs; use typographic ones.
+    const safe = args.map(a => psQuote(String(a).replace(/"/g, '”')));
+    const script = `$Host.UI.RawUI.WindowTitle = ${psQuote(title)}; Set-Location -LiteralPath ${psQuote(cwd)}; & ${psQuote(exe)} ${safe.join(' ')}`;
+    if (!isWin) return openTerminal(title, `cd ${JSON.stringify(cwd)} && ${JSON.stringify(exe)} ${args.map(a => JSON.stringify(a)).join(' ')}`);
+    const encoded = Buffer.from(script, 'utf16le').toString('base64');
+    const wt = onPath(['wt']);
+    const ps = ['powershell.exe', '-NoExit', '-NoProfile', '-ExecutionPolicy', 'Bypass', '-EncodedCommand', encoded];
+    // Windows Terminal looks nicer and handles Chinese better; fall back to a plain console.
+    const child = wt
+      ? spawn(wt, ['-w', 'new', '--title', title.replace(/;/g, ','), '-d', cwd, ...ps], { detached: true, stdio: 'ignore' })
+      : spawn(ps[0], ps.slice(1), { detached: true, stdio: 'ignore', cwd });
+    child.unref();
+  }
+
+  const INTERACTIVE = {
+    claude: p => (p ? [p] : []),
+    codex: p => (p ? [p] : []),
+    gemini: p => (p ? ['-i=' + p] : []),
+  };
 
   function jobsHistory(limit = 300) {
     let lines = [];
@@ -131,6 +171,7 @@ function startApp() {
       // Light refresh (the 4-second timer): skip asking each AI program again.
       if (light && lastState) {
         return { ...lastState, config: cfg, workspace: st.workspace || '', onboarded: !!st.onboarded,
+          prefs: { lang: st.lang || 'auto', theme: st.theme || 'system', dispatcher: st.dispatcher || '' },
           running: store.liveJobs(), lastHour: store.callsInLastHour() };
       }
       const agents = [];
@@ -152,6 +193,7 @@ function startApp() {
         agents, config: cfg, workspace: st.workspace || '', onboarded: !!st.onboarded,
         defaultWorkspace: path.join(os.homedir(), 'AI-Workspace'),
         running: store.liveJobs(), lastHour: store.callsInLastHour(), home: store.P.home,
+        prefs: { lang: st.lang || 'auto', theme: st.theme || 'system', dispatcher: st.dispatcher || '' },
       };
     },
     async connect(id) {
@@ -225,12 +267,53 @@ function startApp() {
       store.saveConfig(cfg);
       return cfg;
     },
-    async tryTask({ agent, task, mode, cwd }) {
-      const sender = win && win.webContents;
-      return server.delegate({ agent, task, mode, cwd, new_conversation: false }, {
-        caller: 'app',
-        progress: m => { if (sender && !sender.isDestroyed()) sender.send('progress', m); },
+    setPrefs(p) {
+      writeState(s => {
+        if (['auto', 'zh', 'en'].includes(p.lang)) s.lang = p.lang;
+        if (['system', 'light', 'dark'].includes(p.theme)) { s.theme = p.theme; nativeTheme.themeSource = p.theme; }
+        if (p.dispatcher && AGENTS[p.dispatcher]) s.dispatcher = p.dispatcher;
       });
+      return true;
+    },
+    // First launch: do everything that needs no decision from the user.
+    async autoSetup() {
+      const send = (step, status, extra = {}) => { if (win && !win.isDestroyed()) win.webContents.send('setup', { step, status, ...extra }); };
+      // Screenshot tests walk through the steps without touching real AI settings.
+      const fake = !!process.env.AI_RELAY_SCREENSHOTS;
+      const pause = ms => new Promise(r => setTimeout(r, ms));
+      const cfg = store.loadConfig();
+      send('find', 'working');
+      const found = Object.keys(AGENTS).filter(id => locate(id, cfg));
+      send('find', 'done', { found });
+      for (const id of found) {
+        if (cfg.agents[id] && cfg.agents[id].enabled === false) continue;
+        send('connect:' + id, 'working');
+        const r = fake ? (await pause(400), { ok: true }) : await api.connect(id).catch(e => ({ ok: false, message: e.message }));
+        send('connect:' + id, r.ok ? 'done' : 'failed', { message: r.message });
+      }
+      send('workspace', 'working');
+      const st = readState();
+      const dir = st.workspace || path.join(os.homedir(), 'AI-Workspace');
+      try { if (!fake) api.setWorkspace(dir); send('workspace', 'done', { dir }); } catch (e) { send('workspace', 'failed', { message: e.message }); }
+      await Promise.all(found.map(async id => {
+        send('login:' + id, 'working');
+        const r = fake ? (await pause(1500), { ok: true }) : await api.test(id).catch(e => ({ ok: false, why: e.message }));
+        send('login:' + id, r.ok ? 'done' : 'failed', { message: r.why });
+      }));
+      writeState(s => { s.onboarded = true; });
+      return true;
+    },
+    // Open the chosen AI in the shared folder with a fresh conversation.
+    startChat({ agent, prompt }) {
+      const cfg = store.loadConfig();
+      const exe = locate(agent, cfg);
+      if (!exe) throw new Error(AGENTS[agent] ? AGENTS[agent].label + ' is not installed' : 'unknown AI');
+      const st = readState();
+      const dir = st.workspace || path.join(os.homedir(), 'AI-Workspace');
+      store.ensureDir(dir);
+      writeState(s => { s.dispatcher = agent; });
+      openInteractive('AI Relay · ' + AGENTS[agent].label, exe, INTERACTIVE[agent]((prompt || '').trim()), dir);
+      return { dir };
     },
     templates() { return templates.files(/^zh/i.test(app.getLocale())); },
   };

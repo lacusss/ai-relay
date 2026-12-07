@@ -22,7 +22,10 @@ function onPath(names) {
     for (const dir of dirs) {
       for (const ext of isWin ? ['.exe', ...exts.filter(e => e !== '.exe')] : ['']) {
         const f = path.join(dir, name + ext);
-        try { if (fs.statSync(f).isFile()) return f; } catch {}
+        try { if (fs.statSync(f).isFile()) return f; } catch {
+          // Store apps (Windows Terminal, some AI CLIs) put app-alias links in WindowsApps that stat() cannot read.
+          try { if (isWin && fs.lstatSync(f).isSymbolicLink()) return f; } catch {}
+        }
       }
     }
   }
@@ -222,4 +225,4 @@ function runTurn(exe, { args, stdin }, { cwd, env, timeoutMs, onSpawn, signal })
   });
 }
 
-module.exports = { AGENTS, locate, buildCommand, parseOutput, runTurn, killTree, isWin };
+module.exports = { AGENTS, locate, onPath, buildCommand, parseOutput, runTurn, killTree, isWin };

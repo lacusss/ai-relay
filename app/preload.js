@@ -2,7 +2,7 @@
 const { contextBridge, ipcRenderer } = require('electron');
 
 const names = ['state', 'connect', 'disconnect', 'test', 'openLogin', 'openInstall', 'openSite', 'chooseFolder',
-  'setWorkspace', 'finishOnboarding', 'reopenOnboarding', 'openPath', 'history', 'output', 'stop', 'saveConfig', 'tryTask', 'templates'];
+  'setWorkspace', 'finishOnboarding', 'reopenOnboarding', 'openPath', 'history', 'output', 'stop', 'saveConfig','templates', 'setPrefs', 'autoSetup', 'startChat'];
 
 const api = {};
 for (const n of names) {
@@ -12,6 +12,6 @@ for (const n of names) {
     return r.value;
   };
 }
-api.onProgress = cb => ipcRenderer.on('progress', (_e, m) => cb(m));
+api.onSetup = cb => ipcRenderer.on('setup', (_e, m) => cb(m));
 
 contextBridge.exposeInMainWorld('relay', api);
