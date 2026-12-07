@@ -1,0 +1,13 @@
+{
+  "name": "ai-relay",
+  "version": "0.1.0",
+  "description": "Let the AI coding tools on your PC (Claude Code, Codex, Antigravity CLI) hand work to each other, using your own subscriptions.",
+  "bin": { "ai-relay": "bin/ai-relay.js" },
+  "files": ["bin", "src", "README.md", "LICENSE"],
+  "scripts": {
+    "test": "node test/run.js",
+    "build:exe": "node scripts/build-exe.js"
+  },
+  "engines": { "node": ">=20" },
+  "license": "MIT"
+}
