@@ -173,13 +173,14 @@ async function homeHtml() {
     <div class="card hero">
       <h1>${L.homeTitle}</h1>
       <div class="muted">${L.homeSub}</div>
-      <textarea id="homePrompt" placeholder="${esc(L.homePlaceholder)}">${esc(homePrompt)}</textarea>
-      <div class="row">
-        <div class="row"><span class="u1">${L.leadBy}</span>
-          <div class="seg" id="leaderSeg">${leaders.map(a => `<button data-leader="${a.id}" class="${a.id === leader ? 'on' : ''}">${esc(short(a.id))}</button>`).join('')}</div>
-        </div>
-        <button class="btn primary big" id="startBtn">${L.btnStart}</button>
+      <div class="open-grid">${leaders.map(a => `
+        <button class="open-card" data-start="${a.id}">${avatar(a)}
+          <span><b>${esc(fmt(L.openWith, { name: short(a.id) }))}</b><span class="muted small">${a.desktop && S.prefs.openIn !== 'terminal' ? L.viaApp : L.viaTerminal}</span></span>
+        </button>`).join('')}
       </div>
+      <details class="prompt-box" ${homePrompt ? 'open' : ''}><summary>${L.promptOptional}</summary>
+        <textarea id="homePrompt" placeholder="${esc(L.homePlaceholder)}">${esc(homePrompt)}</textarea>
+      </details>
     </div>` : `<div class="card empty">${L.noLeader}</div>`;
   const team = S.agents.map(a => `
     <div class="mini-agent u2">${avatar(a)}
@@ -206,6 +207,7 @@ async function homeHtml() {
     <div class="two-col section">
       <div class="card"><div class="spread"><h2>${L.recentTitle}</h2><button class="btn sm ghost" data-goto="history">${L.recentMore}</button></div>${recentHtml}</div>
       <div class="card"><div class="spread"><h2>${L.teamTitle}</h2><button class="btn sm ghost" data-goto="overview">${L.teamMore}</button></div>${team}
+        <div class="muted small u5">${L.autoStartNote}</div>
         <div class="muted small u5">${L.wsTitle}：<span class="mono">${esc(S.workspace || S.defaultWorkspace)}</span>
           <button class="btn sm ghost" data-open="${esc(S.workspace || S.defaultWorkspace)}">${L.btnOpen}</button></div>
       </div>
@@ -214,16 +216,15 @@ async function homeHtml() {
 
 function bindHome() {
   const ta = $('#homePrompt');
-  if (!ta) return;
-  ta.addEventListener('input', () => { homePrompt = ta.value; });
-  $('#leaderSeg').onclick = e => { const id = e.target.dataset.leader; if (id) { leader = id; homePrompt = ta.value; render(); } };
-  $('#startBtn').onclick = async () => {
-    homePrompt = ta.value;
-    const r = await call('startChat', { agent: leader, prompt: homePrompt });
-    toast(fmt(r.via === 'app' ? L.tStartedApp : L.tStarted, { name: who(leader) }), 9000);
+  if (ta) ta.addEventListener('input', () => { homePrompt = ta.value; });
+  document.querySelectorAll('[data-start]').forEach(btn => btn.onclick = async () => {
+    const agent = btn.dataset.start;
+    if (ta) homePrompt = ta.value;
+    const r = await call('startChat', { agent, prompt: homePrompt });
+    toast(fmt(r.via === 'app' ? (homePrompt.trim() ? L.tStartedApp : L.tStartedAppEmpty) : L.tStarted, { name: who(agent) }), 9000);
     homePrompt = '';
     await refresh(true); render();
-  };
+  });
 }
 
 // ------------------------------------------------------------ team page
@@ -238,7 +239,7 @@ function overviewHtml() {
       <div class="actions">${agentActions(a)}</div>
     </div>`).join('');
   return `
-    <div class="page-head"><div><h1>${L.ovTitle}</h1><div class="muted">${L.ovSub}</div></div></div>
+    <div class="page-head"><div><h1>${L.ovTitle}</h1><div class="muted">${L.ovSub} ${L.autoStartNote}</div></div></div>
     <div class="stats">
       <div class="card stat"><div class="num">${connected}</div><div class="lbl">${L.statConnected}</div></div>
       <div class="card stat"><div class="num">${S.running.length}</div><div class="lbl">${L.statRunning}</div></div>

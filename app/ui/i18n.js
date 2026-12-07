@@ -264,3 +264,24 @@ Object.assign(window.I18N.en, {
   openApp: 'Desktop app (if installed)',
   openTerminal: 'Terminal window',
 });
+
+Object.assign(window.I18N.zh, {
+  homeTitle: '打开一个 AI，直接跟它说',
+  homeSub: '另外几个 AI 已经连好。在对话里说「让 Codex 写代码」「让 Gemini 查资料」，它会自己派活。',
+  openWith: '打开 {name}',
+  viaApp: '桌面版 · 新对话',
+  viaTerminal: '终端窗口 · 新对话',
+  promptOptional: '想先写好要做的事？（可选）',
+  tStartedAppEmpty: '已在 {name} 桌面版打开新对话。第一次会问是否信任这个文件夹，选允许。',
+  autoStartNote: '被派活的 AI 不用开着，需要时会在后台自动启动，干完就关。',
+});
+Object.assign(window.I18N.en, {
+  homeTitle: 'Open an AI and just talk to it',
+  homeSub: 'The other AIs are already connected. Say "have Codex write the code" or "ask Gemini to look it up" and it hands the work over by itself.',
+  openWith: 'Open {name}',
+  viaApp: 'Desktop app · new conversation',
+  viaTerminal: 'Terminal · new conversation',
+  promptOptional: 'Want to write the task first? (optional)',
+  tStartedAppEmpty: 'Opened a new conversation in the {name} desktop app. The first time, it asks whether to trust the folder: allow it.',
+  autoStartNote: 'AIs you hand work to do not need to be open: they start in the background when needed and close when done.',
+});

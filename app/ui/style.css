@@ -297,3 +297,13 @@ textarea { min-height: 130px; resize: vertical; width: 100%; }
 .u13 { flex:1; word-break:break-all; }
 .u14 { margin-top:18px; }
 .u15 { margin-top:6px; }
+
+.open-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); gap: 14px; margin-top: 22px; }
+.open-card { display: flex; align-items: center; gap: 14px; padding: 18px; text-align: left; cursor: pointer;
+  background: var(--panel); border: 1px solid var(--line); border-radius: 16px; color: var(--text); font: inherit;
+  transition: border-color .15s, transform .15s, box-shadow .15s; }
+.open-card:hover { border-color: var(--accent); transform: translateY(-1px); box-shadow: 0 6px 18px rgba(99, 102, 241, .18); }
+.open-card b { display: block; font-size: 17px; margin-bottom: 3px; }
+.prompt-box { margin-top: 18px; }
+.prompt-box summary { cursor: pointer; color: var(--muted); }
+.prompt-box textarea { margin-top: 10px; }
