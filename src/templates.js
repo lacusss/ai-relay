@@ -12,6 +12,7 @@ const AGENTS_ZH = `# AI 协作规则
 - 苦力活交出去：批量或重复的修改、查资料、读长文档、写初稿。难的、关键的部分总调度自己做。
 - 派活说明要写全（对方看不到你的对话）：目标、哪些文件、怎么检查、不要做什么。
 - 被派活的 AI 自己做完，不再转派给别人；最后只回一段简短总结。
+- 查资料时每条结论附上原文链接，总调度点链接抽查即可，不用重新搜。
 
 ## 记录
 - 进度：AI Relay 会自动在 handoff.md 记每次派活。其他重要进展，在 handoff.md 末尾追加几行。
@@ -33,6 +34,7 @@ Several AIs share this folder (Claude Code, Codex, Gemini and others). Each read
 - Hand off the legwork: bulk or repetitive edits, research, long documents, first drafts. The dispatcher keeps the hard, critical parts.
 - Write complete briefs (the other AI cannot see your conversation): goal, files, how to check, what not to do.
 - An AI given a task does it itself, does not pass it on, and ends with a short summary.
+- Research results carry a source link for each fact, so the dispatcher can spot-check instead of searching again.
 
 ## Records
 - Progress: AI Relay logs each hand-off in handoff.md. Append a few lines there for other important progress.

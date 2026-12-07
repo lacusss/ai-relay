@@ -138,7 +138,8 @@ function wrapTask(task, mode) {
     : 'You may edit files and run commands in this folder.';
   return `[Task from ${from} via AI Relay. Do it yourself here; do not hand it to other AIs. ${modeLine} ` +
     'When finished, reply with only a short summary (under 150 words): what you did, which files you changed, ' +
-    'and anything the caller should check.]\n\n' + task;
+    'and anything the caller should check. Back each fact you found on the web or in documents with its source link, ' +
+    'so the caller can check it without searching again.]\n\n' + task;
 }
 
 async function delegate(args, { progress, signal }) {
