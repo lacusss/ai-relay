@@ -1,6 +1,6 @@
 {
   "name": "ai-relay",
-  "version": "0.3.2",
+  "version": "0.3.3",
   "description": "Let the AI coding tools on your PC (Claude Code, Codex, Antigravity CLI) hand work to each other, using your own subscriptions.",
   "bin": {
     "ai-relay": "bin/ai-relay.js"
@@ -60,7 +60,19 @@
       "perMachine": false,
       "allowToChangeInstallationDirectory": true,
       "createDesktopShortcut": true,
-      "shortcutName": "AI Relay"
-    }
+      "shortcutName": "AI Relay",
+      "include": "build/installer.nsh",
+      "multiLanguageInstaller": true,
+      "installerLanguages": [
+        "en_US",
+        "zh_CN"
+      ]
+    },
+    "electronLanguages": [
+      "en-US",
+      "zh-CN",
+      "zh-TW"
+    ],
+    "compression": "maximum"
   }
 }
