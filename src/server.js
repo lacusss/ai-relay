@@ -12,6 +12,7 @@ const store = require('./store');
 const { AGENTS, locate, buildCommand, parseOutput, runTurn, isWin } = require('./agents');
 const VERSION = require('../package.json').version;
 
+const SUPPORTED = ['2025-06-18', '2025-03-26', '2024-11-05'];
 const zh = /^zh/i.test(Intl.DateTimeFormat().resolvedOptions().locale || '') || /^zh/i.test(process.env.LANG || '');
 
 // ------------------------------------------------------------ JSON-RPC over stdio
@@ -43,7 +44,9 @@ function isNested() {
   const jobs = store.liveJobs();
   const helperPids = new Set(jobs.map(j => j.workerPid).filter(Boolean));
   if (!helperPids.size) return false; // nothing running: cannot be nested (don't cache)
-  nestedCache = ancestors().some(a => helperPids.has(a.pid));
+  const anc = ancestors();
+  if (!anc) return true; // cannot tell: play safe, and ask again next time
+  nestedCache = anc.some(a => helperPids.has(a.pid));
   return nestedCache;
 }
 
@@ -68,7 +71,7 @@ function ancestors() {
         if (m) info.set(Number(m[1]), { ppid: Number(m[2]), name: path.basename(m[3]) });
       }
     }
-  } catch { return []; }
+  } catch { return null; }
   const chain = [];
   let pid = process.ppid;
   for (let i = 0; pid && i < 64 && !chain.some(a => a.pid === pid); i++) {
@@ -82,7 +85,7 @@ function ancestors() {
 
 // When the AI program does not say who it is, look at which program started us.
 function callerFromParents() {
-  for (const a of ancestors()) {
+  for (const a of ancestors() || []) {
     const n = a.name.toLowerCase();
     if (/^claude(\.exe)?$/.test(n)) return 'claude';
     if (/^codex(\.exe)?$/.test(n)) return 'codex';
@@ -147,34 +150,45 @@ async function delegate(args, { progress, signal }) {
   if (cfg.agents[id] && cfg.agents[id].enabled === false) return text(`AI Relay: ${AGENTS[id].label} is turned off in settings.`, true);
   const exe = locate(id, cfg);
   if (!exe) return text(`AI Relay: ${AGENTS[id].label} is not installed on this PC (run "ai-relay setup").`, true);
-  const task = String(args.task || '').trim();
+  const task = typeof args.task === 'string' ? args.task.trim() : '';
   if (!task) return text('AI Relay: task is empty.', true);
   const mode = args.mode === 'read' ? 'read' : 'write';
-  const cwd = args.cwd ? path.resolve(args.cwd) : process.cwd();
-  try { if (!fs.statSync(cwd).isDirectory()) throw 0; } catch { return text(`AI Relay: folder not found: ${cwd}`, true); }
+  let cwd;
+  try {
+    cwd = fs.realpathSync(args.cwd ? path.resolve(String(args.cwd)) : process.cwd());
+    if (!fs.statSync(cwd).isDirectory()) throw 0;
+  } catch { return text(`AI Relay: folder not found: ${args.cwd || process.cwd()}`, true); }
 
-  // Limits.
-  const running = store.liveJobs();
-  if (running.length >= cfg.maxConcurrent) {
-    return text(`AI Relay: ${running.length} tasks are already running (limit ${cfg.maxConcurrent}). Wait for one to finish, or do it yourself.`, true);
-  }
-  const lastHour = store.callsInLastHour();
-  if (lastHour >= cfg.maxCallsPerHour) {
-    return text(`AI Relay: hourly limit reached (${cfg.maxCallsPerHour} tasks). Do it yourself or try later.`, true);
-  }
-
+  // Check the limits and book the job in one step, so two AIs asking at the
+  // same moment cannot both slip past them.
   const jobId = Date.now().toString(36) + Math.random().toString(36).slice(2, 6);
   const started = Date.now();
-  store.updateJobs(jobs => [...jobs, { id: jobId, agent: id, caller, cwd, relayPid: process.pid, workerPid: null, started: new Date(started).toISOString() }]);
-  store.appendLog({ event: 'start', time: new Date(started).toISOString(), job: jobId, caller, client: clientName, agent: id, mode, cwd, task: task.slice(0, 500) });
+  const myKey = store.sessionKey(id, cwd, caller);
+  let refusal = null, sharedSession = false;
+  store.withLock(() => {
+    const running = store.liveJobs();
+    if (running.length >= cfg.maxConcurrent) {
+      refusal = `AI Relay: ${running.length} tasks are already running (limit ${cfg.maxConcurrent}). Wait for one to finish, or do it yourself.`;
+      return;
+    }
+    if (store.callsInLastHour() >= cfg.maxCallsPerHour) {
+      refusal = `AI Relay: hourly limit reached (${cfg.maxCallsPerHour} tasks). Do it yourself or try later.`;
+      return;
+    }
+    // Two tasks must not continue the same conversation at once.
+    sharedSession = running.some(j => j.key === myKey);
+    store.writeJson(store.P.jobs, [...running, { id: jobId, key: myKey, agent: id, caller, cwd, relayPid: process.pid, workerPid: null, started: new Date(started).toISOString() }]);
+    store.appendLog({ event: 'start', time: new Date(started).toISOString(), job: jobId, caller, client: clientName, agent: id, mode, cwd, task: task.slice(0, 500) });
+  });
+  if (refusal) return text(refusal, true);
 
   const tick = setInterval(() => progress(`${AGENTS[id].label} is working… ${Math.round((Date.now() - started) / 1000)}s`), 15000);
-  let result, parsed, resumed = false;
+  const deadline = started + cfg.timeoutMinutes * 60e3;
+  let result = { code: -1, stdout: '', stderr: '', timedOut: false }, parsed = { text: '' }, resumed = false, promptFile = null;
   try {
     const env = { ...process.env, AI_RELAY_DEPTH: String(Number(process.env.AI_RELAY_DEPTH || 0) + 1) };
     const extraArgs = (cfg.agents[id] && cfg.agents[id].extraArgs) || [];
     const prompt = wrapTask(task, mode);
-    let promptFile = null;
     if (id === 'gemini' && prompt.length > 24000) {
       store.ensureDir(store.P.outputs);
       promptFile = path.join(store.P.outputs, jobId + '-task.md');
@@ -183,24 +197,27 @@ async function delegate(args, { progress, signal }) {
     const attempt = async resumeId => {
       const cmd = buildCommand(id, { prompt, mode, resumeId, extraArgs, promptFile });
       const r = await runTurn(exe, cmd, {
-        cwd, env, signal, timeoutMs: cfg.timeoutMinutes * 60e3,
-        onSpawn: pid => store.updateJobs(jobs => jobs.map(j => j.id === jobId ? { ...j, workerPid: pid } : j)),
+        cwd, env, signal, timeoutMs: Math.max(1000, deadline - Date.now()),
+        onSpawn: pid => { try { store.updateJobs(jobs => jobs.map(j => j.id === jobId ? { ...j, workerPid: pid } : j)); } catch {} },
       });
       return { r, p: parseOutput(id, r.stdout) };
     };
-    const prev = args.new_conversation ? null : store.getSession(id, cwd);
+    const prev = args.new_conversation || sharedSession ? null : store.getSession(id, cwd, caller);
+    const t0 = Date.now();
     ({ r: result, p: parsed } = await attempt(prev));
     resumed = !!prev;
-    // An old conversation may have expired: start a fresh one once.
-    if (prev && !parsed.text && !result.timedOut && !(signal && signal.aborted)) {
-      store.setSession(id, cwd, null);
+    // The old conversation may have expired. Start fresh once, but only if it
+    // failed straight away (so the task cannot have been half done).
+    if (prev && !parsed.text && !result.timedOut && !(signal && signal.aborted) && Date.now() - t0 < 30000) {
+      store.setSession(id, cwd, caller, null);
       ({ r: result, p: parsed } = await attempt(null));
       resumed = false;
     }
-    if (parsed.sessionId) store.setSession(id, cwd, parsed.sessionId);
+    if (parsed.sessionId && !sharedSession && parsed.text) store.setSession(id, cwd, caller, parsed.sessionId);
   } finally {
     clearInterval(tick);
-    store.updateJobs(jobs => jobs.filter(j => j.id !== jobId));
+    if (promptFile) { try { fs.unlinkSync(promptFile); } catch {} }
+    try { store.updateJobs(jobs => jobs.filter(j => j.id !== jobId)); } catch {}
   }
 
   const secs = Math.round((Date.now() - started) / 1000);
@@ -208,10 +225,13 @@ async function delegate(args, { progress, signal }) {
   let body = (parsed.text || '').trim();
   if (signal && signal.aborted) status = 'cancelled';
   else if (result.timedOut) status = 'timeout';
-  else if (!body) {
+  else if (!body || parsed.error) {
     status = 'failed';
     const why = parsed.error || lastLines(result.stderr) || lastLines(result.stdout) || `exit code ${result.code}`;
-    body = why;
+    body = body ? body + '\n\n[error] ' + why : why;
+  }
+  if (parsed.denied && parsed.denied.length) {
+    body += `\n\n[Skipped because they need approval: ${parsed.denied.join('; ')}]`;
   }
 
   // Save the full reply; hand back only what fits.
@@ -222,12 +242,14 @@ async function delegate(args, { progress, signal }) {
   if (shown.length > cfg.maxReplyChars) shown = shown.slice(0, cfg.maxReplyChars) + `\n…[cut; full reply: ${full}]`;
 
   store.appendLog({ event: 'end', time: new Date().toISOString(), job: jobId, caller, agent: id, status, secs, usage: parsed.usage, resumed });
-  if (cfg.writeHandoff) writeHandoff(cwd, { id, mode, task, status, secs, body });
+  // Read-only tasks leave no trace in the project folder.
+  if (cfg.writeHandoff && mode === 'write') writeHandoff(cwd, { id, mode, task, status, secs, body });
 
   const u = parsed.usage;
   const usageLine = u ? ` · tokens in ${u.input}${u.cached ? ` (${u.cached} cached)` : ''}, out ${u.output}` : '';
+  const where = args.cwd ? '' : ` in ${cwd}`;
   const head = {
-    done: `${AGENTS[id].label} finished (${mode}, ${secs}s${resumed ? ', continued conversation' : ''}${usageLine}).`,
+    done: `${AGENTS[id].label} finished (${mode}${where}, ${secs}s${resumed ? ', continued conversation' : ''}${usageLine}).`,
     failed: `${AGENTS[id].label} failed after ${secs}s.`,
     timeout: `${AGENTS[id].label} timed out after ${secs}s (limit ${cfg.timeoutMinutes} min) and was stopped.`,
     cancelled: `Cancelled; ${AGENTS[id].label} was stopped.`,
@@ -261,27 +283,29 @@ async function handle(msg) {
   if (method === 'initialize') {
     clientName = (params && params.clientInfo && params.clientInfo.name) || '';
     caller = callerFrom(clientName) || callerFromParents();
+    const asked = params && params.protocolVersion;
     return reply(id, {
-      protocolVersion: (params && params.protocolVersion) || '2025-06-18',
+      protocolVersion: SUPPORTED.includes(asked) ? asked : SUPPORTED[0],
       capabilities: { tools: { listChanged: false } },
       serverInfo: { name: 'ai-relay', version: VERSION },
     });
   }
-  if (method === 'ping') return reply(id, {});
+  if (method === 'ping') return id === undefined ? undefined : reply(id, {});
   if (method === 'tools/list') return reply(id, { tools: toolList() });
   if (method === 'tools/call') {
     const name = params && params.name;
     if (name !== 'delegate') return fail(id, -32602, 'Unknown tool: ' + name);
     const token = params._meta && params._meta.progressToken;
-    let n = 0;
-    const progress = message => { if (token !== undefined) send({ jsonrpc: '2.0', method: 'notifications/progress', params: { progressToken: token, progress: ++n, message } }); };
     const ac = new AbortController();
     aborts.set(id, ac);
-    try {
-      reply(id, await delegate(params.arguments || {}, { progress, signal: ac.signal }));
-    } catch (e) {
-      reply(id, text('AI Relay error: ' + (e && e.stack || e), true));
-    } finally { aborts.delete(id); }
+    let n = 0;
+    const progress = message => { if (token !== undefined && !ac.signal.aborted) send({ jsonrpc: '2.0', method: 'notifications/progress', params: { progressToken: token, progress: ++n, message } }); };
+    let res;
+    try { res = await delegate(params.arguments || {}, { progress, signal: ac.signal }); }
+    catch (e) { res = text('AI Relay error: ' + (e && e.message || e), true); }
+    finally { aborts.delete(id); }
+    if (!ac.signal.aborted) reply(id, res); // a cancelled request gets no answer
+    return;
     return;
   }
   if (method === 'notifications/cancelled') {
@@ -306,9 +330,12 @@ function serve() {
       handle(msg).catch(e => process.stderr.write(String(e && e.stack || e) + '\n'));
     }
   });
+  // The AI program closed: stop our helpers and wait for them to be cleaned up.
   process.stdin.on('end', () => {
     for (const ac of aborts.values()) ac.abort();
-    setTimeout(() => process.exit(0), 500);
+    const t0 = Date.now();
+    const wait = () => (aborts.size && Date.now() - t0 < 10000 ? setTimeout(wait, 100) : process.exit(0));
+    wait();
   });
 }
 

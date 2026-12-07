@@ -62,17 +62,43 @@ function loadConfig() {
 
 function saveConfig(cfg) { writeJson(P.config, cfg); }
 
-// --- conversation memory: one ongoing conversation per (agent, folder) ---
-function sessionKey(agent, cwd) { return agent + '|' + path.resolve(cwd).toLowerCase(); }
-
-function getSession(agent, cwd) {
-  return readJson(P.sessions, {})[sessionKey(agent, cwd)] || null;
+// --- cross-process lock: several relay processes (one per open AI program)
+// share these files, so every read-check-write happens under this lock.
+const LOCK = path.join(HOME, '.lock');
+function sleepMs(ms) { Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms); }
+function withLock(fn) {
+  ensureDir(HOME);
+  const deadline = Date.now() + 10000;
+  for (;;) {
+    try { fs.mkdirSync(LOCK); break; } catch (e) {
+      if (e.code !== 'EEXIST') throw e;
+      // A crashed holder leaves the lock behind: take it over after 15 s.
+      try { if (Date.now() - fs.statSync(LOCK).mtimeMs > 15000) { fs.rmdirSync(LOCK); continue; } } catch {}
+      if (Date.now() > deadline) throw new Error('AI Relay: could not get the lock on ' + LOCK);
+      sleepMs(25);
+    }
+  }
+  try { return fn(); } finally { try { fs.rmdirSync(LOCK); } catch {} }
 }
 
-function setSession(agent, cwd, id) {
-  const all = readJson(P.sessions, {});
-  if (id) all[sessionKey(agent, cwd)] = id; else delete all[sessionKey(agent, cwd)];
-  writeJson(P.sessions, all);
+// --- conversation memory: one ongoing conversation per (caller, agent, folder) ---
+const caseless = process.platform === 'win32' || process.platform === 'darwin';
+function sessionKey(agent, cwd, caller) {
+  const dir = path.resolve(cwd);
+  return (caller || '?') + '>' + agent + '|' + (caseless ? dir.toLowerCase() : dir);
+}
+
+function getSession(agent, cwd, caller) {
+  return readJson(P.sessions, {})[sessionKey(agent, cwd, caller)] || null;
+}
+
+function setSession(agent, cwd, caller, id) {
+  withLock(() => {
+    const all = readJson(P.sessions, {});
+    const k = sessionKey(agent, cwd, caller);
+    if (id) all[k] = id; else delete all[k];
+    writeJson(P.sessions, all);
+  });
 }
 
 // --- running jobs (shared by every relay process on this PC) ---
@@ -86,9 +112,11 @@ function liveJobs() {
 }
 
 function updateJobs(fn) {
-  const next = fn(liveJobs());
-  writeJson(P.jobs, next);
-  return next;
+  return withLock(() => {
+    const next = fn(liveJobs());
+    writeJson(P.jobs, next);
+    return next;
+  });
 }
 
 // --- log ---
@@ -113,7 +141,7 @@ function callsInLastHour() {
 }
 
 module.exports = {
-  P, DEFAULT_CONFIG, ensureDir, readJson, writeJson,
+  P, DEFAULT_CONFIG, ensureDir, readJson, writeJson, withLock, sessionKey,
   loadConfig, saveConfig, getSession, setSession,
   liveJobs, updateJobs, pidAlive, appendLog, callsInLastHour,
 };

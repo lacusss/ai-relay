@@ -50,25 +50,44 @@ function isSea() {
   try { return require('node:sea').isSea(); } catch { return false; }
 }
 
-// The command each AI program will start to reach the relay.
+// The command each AI program will start to reach the relay. The program is
+// first copied to a fixed place (%USERPROFILE%\.ai-relay), so it keeps working
+// after the download or the npx cache is deleted.
 function relayCommand() {
+  const ext = isWin ? '.exe' : '';
   if (isSea()) {
     store.ensureDir(store.P.bin);
-    const ext = isWin ? '.exe' : '';
-    const self = path.resolve(process.execPath).toLowerCase();
-    if (self.startsWith(path.resolve(store.P.bin).toLowerCase() + path.sep)) return [process.execPath, 'serve'];
-    // Remove older copies no AI program is using any more.
-    for (const f of fs.readdirSync(store.P.bin)) {
-      if (/^ai-relay(-\d+)?(\.exe)?$/i.test(f)) { try { fs.unlinkSync(path.join(store.P.bin, f)); } catch {} }
-    }
+    const self = path.resolve(process.execPath);
+    if (self.toLowerCase().startsWith(path.resolve(store.P.bin).toLowerCase() + path.sep)) return [self, 'serve'];
     let target = path.join(store.P.bin, 'ai-relay' + ext);
+    try { fs.unlinkSync(target); } catch {}
     // Still in use by an AI program that is open: install beside it under a new name.
     if (fs.existsSync(target)) target = path.join(store.P.bin, `ai-relay-${Date.now()}${ext}`);
     fs.copyFileSync(process.execPath, target);
     if (!isWin) fs.chmodSync(target, 0o755);
     return [target, 'serve'];
   }
-  return [process.execPath, path.resolve(__dirname, '..', 'bin', 'ai-relay.js'), 'serve'];
+  // Running from source (node / npx): copy bin, src and package.json.
+  const app = path.join(store.P.home, 'app');
+  const src = path.resolve(__dirname, '..');
+  if (src.toLowerCase() !== path.resolve(app).toLowerCase()) {
+    for (const dir of ['bin', 'src']) {
+      store.ensureDir(path.join(app, dir));
+      for (const f of fs.readdirSync(path.join(src, dir))) if (f.endsWith('.js')) fs.copyFileSync(path.join(src, dir, f), path.join(app, dir, f));
+    }
+    fs.copyFileSync(path.join(src, 'package.json'), path.join(app, 'package.json'));
+  }
+  return [process.execPath, path.join(app, 'bin', 'ai-relay.js'), 'serve'];
+}
+
+// After every AI points at the new copy, remove older copies nobody uses.
+function cleanOldCopies(keep) {
+  let files = [];
+  try { files = fs.readdirSync(store.P.bin); } catch { return; }
+  for (const f of files) {
+    const full = path.join(store.P.bin, f);
+    if (/^ai-relay(-\d+)?(\.exe)?$/i.test(f) && full.toLowerCase() !== String(keep).toLowerCase()) { try { fs.unlinkSync(full); } catch {} }
+  }
 }
 
 // ------------------------------------------------------------------ plugging in
@@ -108,11 +127,18 @@ function codexTimeout() {
   const end = nextSection < 0 ? s.length : start + nextSection;
   const section = s.slice(start, end);
   const secs = store.loadConfig().timeoutMinutes * 60 + 60;
-  const line = `tool_timeout_sec = ${secs}`;
-  const replaced = /^tool_timeout_sec\s*=.*$/m.test(section)
-    ? section.replace(/^tool_timeout_sec\s*=.*$/m, line)
-    : '\n' + line + section;
-  fs.writeFileSync(file, s.slice(0, start) + replaced + s.slice(end));
+  let next = section;
+  const put = (key, value) => {
+    const re = new RegExp('^' + key + '\\s*=.*$', 'm');
+    next = re.test(next) ? next.replace(re, key + ' = ' + value) : '\n' + key + ' = ' + value + next;
+  };
+  put('tool_timeout_sec', String(secs));
+  // Codex passes only some environment variables on to tools. Let ours through,
+  // so a Codex the relay started knows it is a helper.
+  put('env_vars', '["AI_RELAY_DEPTH"]');
+  const tmp = file + '.ai-relay.tmp';
+  fs.writeFileSync(tmp, s.slice(0, start) + next + s.slice(end));
+  fs.renameSync(tmp, file);
 }
 
 async function signedIn(id, exe) {
@@ -174,6 +200,8 @@ async function setup(argv) {
     if (r && r.code === 0) ok(AGENTS[id].label);
     else { bad(AGENTS[id].label + T(' 接入失败：', ' failed: ') + (r ? r.out.trim().split(/\r?\n/).slice(-2).join(' ') : '')); }
   }
+
+  cleanOldCopies(cmd[0]);
 
   if (!skipTest) {
     title(T('3. 检查每个 AI 是否已登录（每个发一句很短的话，几乎不耗额度）', '3. Checking each AI is signed in (one tiny message each)'));

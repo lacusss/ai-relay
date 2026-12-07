@@ -63,6 +63,20 @@ function startRelay(env = {}) {
     console.log('   ' + t.replace(/\n/g, '\n   '));
     check(!res.result.isError && /BLUEBERRY/i.test(t) && /continued conversation/.test(t), `${agent}: remembers earlier task`);
   }
+  const before = fs.readFileSync(path.join(work, 'handoff.md'), 'utf8');
+  check(!/AI Relay/.test(before), 'read-only tasks leave handoff.md alone');
+  if (wanted.length) {
+    const agent = wanted[0];
+    console.log(`\n-- ${agent} (write)`);
+    const res = await r.call('tools/call', { name: 'delegate', arguments: { agent, task: 'Create a file note.txt in this folder containing exactly: OK' } });
+    console.log('   ' + res.result.content[0].text.replace(/\n/g, '\n   '));
+    let note = ''; try { note = fs.readFileSync(path.join(work, 'note.txt'), 'utf8'); } catch {}
+    check(!res.result.isError && /OK/.test(note), `${agent}: write task created note.txt`);
+    check(/AI Relay/.test(fs.readFileSync(path.join(work, 'handoff.md'), 'utf8')), 'write task logged in handoff.md');
+  }
+  // Unsupported protocol versions are answered with ours; ping without id gets no reply.
+  const v = await r.call('initialize', { protocolVersion: '1999-01-01', capabilities: {}, clientInfo: { name: 'x' } });
+  check(v.result.protocolVersion === '2025-06-18', 'protocol version negotiated');
   r.child.stdin.end();
 
   // A helper started by the relay must not see the tool.
@@ -72,8 +86,6 @@ function startRelay(env = {}) {
   check(nl.result.tools.length === 0, 'helpers get no delegate tool');
   nested.child.stdin.end();
 
-  const log = fs.readFileSync(path.join(work, 'handoff.md'), 'utf8');
-  check(/AI Relay/.test(log), 'handoff.md got entries');
   console.log(`\n${failures ? failures + ' FAILED' : 'ALL PASSED'}   (temp: ${tmp})`);
   process.exitCode = failures ? 1 : 0;
 })();

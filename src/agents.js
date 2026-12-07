@@ -99,6 +99,8 @@ function buildCommand(id, { prompt, mode, resumeId, extraArgs = [], promptFile }
   if (id === 'claude') {
     const args = ['-p', '--output-format', 'json',
       '--permission-mode', mode === 'write' ? 'acceptEdits' : 'dontAsk'];
+    // Read mode: take away the tools that change things, even ones the user pre-approved.
+    if (mode === 'read') args.push('--disallowedTools', 'Edit', 'Write', 'NotebookEdit', 'Bash', 'PowerShell');
     if (resumeId) args.push('--resume', resumeId);
     return { args: [...args, ...extraArgs], stdin: prompt };
   }
@@ -152,6 +154,10 @@ function parseOutput(id, stdout) {
     out.sessionId = j.conversation_id || null;
     out.usage = j.usage ? { input: j.usage.input_tokens || 0, cached: j.usage.cache_read_tokens || 0, output: j.usage.output_tokens || 0 } : null;
     if (j.status && j.status !== 'SUCCESS') out.error = j.error || j.status;
+    // Headless agy skips actions that need approval; say so instead of an empty reply.
+    if (Array.isArray(j.denied_actions) && j.denied_actions.length) {
+      out.denied = j.denied_actions.map(d => [d.action, d.display || d.target || ''].filter(Boolean).join(': ')).slice(0, 5);
+    }
     return out;
   }
   return out;
@@ -195,7 +201,10 @@ function runTurn(exe, { args, stdin }, { cwd, env, timeoutMs, onSpawn, signal })
     const child = spawnProgram(exe, args, { cwd, env, windowsHide: true, stdio: ['pipe', 'pipe', 'pipe'], detached: !isWin });
     let stdout = '', stderr = '', timedOut = false, done = false;
     if (onSpawn) onSpawn(child.pid);
-    child.stdout.on('data', d => { stdout += d; });
+    // Decode as UTF-8 streams so characters split across chunks stay whole.
+    child.stdout.setEncoding('utf8');
+    child.stderr.setEncoding('utf8');
+    child.stdout.on('data', d => { if (stdout.length < 20e6) stdout += d; });
     child.stderr.on('data', d => { if (stderr.length < 200000) stderr += d; });
     const timer = setTimeout(() => { timedOut = true; killTree(child.pid); }, timeoutMs);
     const onAbort = () => killTree(child.pid);
